@@ -1,5 +1,5 @@
 
-"""Mini Git의 저장소 관리, 그래프 탐색 및 CLI 기능을 제공한다."""
+"""Mini Git의 저장소 관리, 그래프 탐색, 검색 및 CLI 기능을 제공한다."""
 
 import collections
 from collections.abc import Callable
@@ -139,10 +139,14 @@ class MiniGit:
         self.head: str | None = None
         self.author: str = ''
         self.commit_counter: int = 0
+        self.keyword_index: dict[str, list[str]] = {}
+        self.author_index: dict[str, list[str]] = {}
 
     def initialize(self, user_name: str) -> None:
         """저장소를 초기화하고 기본 브랜치와 사용자를 설정한다."""
         self.commits.clear()
+        self.keyword_index.clear()
+        self.author_index.clear()
         self.branches = {'main': None}
         self.head = 'main'
         self.author = user_name
@@ -192,12 +196,67 @@ class MiniGit:
 
         self.commits[commit_hash] = commit
         self.branches[current_branch] = commit_hash
+        self._index_commit(commit)
         return commit
 
-    def get_log(self) -> list[Commit]:
-        """저장소의 모든 커밋을 부모가 먼저 나오도록 반환한다."""
+    def _index_commit(self, commit: Commit) -> None:
+        """커밋의 키워드와 작성자 역색인을 갱신한다."""
+        # 같은 키워드가 반복되어도 커밋 해시는 한 번만 등록한다.
+        for keyword in dict.fromkeys(commit.message.lower().split()):
+            self.keyword_index.setdefault(keyword, []).append(commit.hash)
+
+        self.author_index.setdefault(commit.author, []).append(commit.hash)
+
+    def search_by_keyword(self, keyword: str) -> list[Commit]:
+        """역색인에서 키워드 또는 연속된 검색 문구를 조회한다."""
         self._require_initialized()
-        return [self.commits[h] for h in topological_sort(self.commits)]
+        tokens = keyword.lower().split()
+        if not tokens:
+            raise ValueError('Invalid args')
+
+        hashes = self.keyword_index.get(tokens[0], [])
+        if len(tokens) == 1:
+            return [self.commits[h] for h in hashes]
+
+        # 모든 검색 토큰을 포함하는 커밋만 후보로 선택한다.
+        candidates = set(hashes)
+        for token in tokens[1:]:
+            candidates.intersection_update(self.keyword_index.get(token, []))
+            if not candidates:
+                return []
+
+        # 후보 메시지에서 토큰이 연속해서 나타나는지 확인한다.
+        result: list[Commit] = []
+        for commit_hash in hashes:
+            if commit_hash not in candidates:
+                continue
+            commit = self.commits[commit_hash]
+            words = commit.message.lower().split()
+            for index in range(len(words) - len(tokens) + 1):
+                if words[index:index + len(tokens)] == tokens:
+                    result.append(commit)
+                    break
+
+        return result
+
+    def search_by_author(self, author: str) -> list[Commit]:
+        """작성자 역색인에서 이름이 일치하는 커밋을 반환한다."""
+        self._require_initialized()
+        return [self.commits[h] for h in self.author_index.get(author, [])]
+
+    def get_log(self, sort_by: str | None = None) -> list[Commit]:
+        """기본 위상 정렬 또는 지정한 기준으로 커밋을 반환한다."""
+        self._require_initialized()
+        commits = [self.commits[h] for h in topological_sort(self.commits)]
+
+        if sort_by == 'date':
+            return insertion_sort(commits, key=lambda c: c.timestamp)
+        if sort_by == 'author':
+            return insertion_sort(commits, key=lambda c: c.author)
+        if sort_by is not None:
+            raise ValueError('Invalid args')
+
+        return commits
 
     def get_path(self, start: str, end: str) -> list[str]:
         """두 커밋 사이의 최단 경로를 반환한다."""
@@ -245,6 +304,7 @@ def execute_command(repository: MiniGit, line: str) -> bool:
         'switch': 1,
         'commit': 1,
         'log': 0,
+        'search': 1,
         'path': 2,
         'ancestors': 1,
         'exit': 0,
@@ -254,9 +314,14 @@ def execute_command(repository: MiniGit, line: str) -> bool:
     if command not in argument_counts:
         raise ValueError(f'Unknown command: {tokens[0]}')
 
-    if len(args) != argument_counts[command] or any(
-        not arg.strip() for arg in args
-    ):
+    if any(not arg.strip() for arg in args):
+        raise ValueError('Invalid args')
+
+    # LOG는 인자가 없거나 지정된 정렬 옵션 하나만 허용한다.
+    if command == 'log':
+        if args and args not in (['--sort-by=date'], ['--sort-by=author']):
+            raise ValueError('Invalid args')
+    elif len(args) != argument_counts[command]:
         raise ValueError('Invalid args')
 
     if command in ('exit', 'quit'):
@@ -277,7 +342,22 @@ def execute_command(repository: MiniGit, line: str) -> bool:
         commit = repository.create_commit(args[0])
         print(f'[{repository.head} {commit.hash}] {commit.message}')
     elif command == 'log':
-        print_commits(repository.get_log(), 'No commits')
+        sort_by = args[0].split('=', 1)[1] if args else None
+        print_commits(repository.get_log(sort_by), 'No commits')
+    elif command == 'search':
+        argument = args[0]
+        if argument.startswith('--author='):
+            author = argument.split('=', 1)[1]
+            if not author.strip():
+                raise ValueError('Invalid args')
+            commits = repository.search_by_author(author)
+        elif argument.startswith('--'):
+            raise ValueError('Invalid args')
+        else:
+            commits = repository.search_by_keyword(argument)
+        if commits:
+            print(f'Found {len(commits)} commit(s):')
+        print_commits(commits, 'No commits found')
     elif command == 'path':
         path = repository.get_path(args[0], args[1])
         print(f'Path: {" -> ".join(path)}' if path else 'No path')
