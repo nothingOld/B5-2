@@ -1,4 +1,3 @@
-
 """Mini Git의 저장소 관리, 그래프 탐색, 검색 및 CLI 기능을 제공한다."""
 
 import collections
@@ -6,7 +5,7 @@ from collections.abc import Callable
 import dataclasses
 import datetime
 import shlex
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 
 T = TypeVar('T')
@@ -26,7 +25,15 @@ class Commit:
 def insertion_sort(
     items: list[T], key: Callable[[T], str | datetime.datetime]
 ) -> list[T]:
-    """삽입 정렬로 정렬된 새 리스트를 반환한다."""
+    """삽입 정렬로 정렬된 새 리스트를 반환한다.
+
+    Args:
+        items: 정렬할 원본 리스트.
+        key: 원소에서 비교할 기준값을 추출하는 함수.
+
+    Returns:
+        동률의 기존 순서를 유지하는 새 정렬 리스트.
+    """
     result = items.copy()
 
     for index in range(1, len(result)):
@@ -44,16 +51,64 @@ def insertion_sort(
     return result
 
 
-def topological_sort(commits: dict[str, Commit]) -> list[str]:
-    """Kahn 알고리즘으로 부모가 자식보다 먼저 나오도록 정렬한다."""
-    children: dict[str, list[str]] = {h: [] for h in commits}
-    in_degree = {h: len(commit.parents) for h, commit in commits.items()}
+def build_adjacency(
+    commits: dict[str, Commit],
+    direction: Literal['parents', 'children', 'undirected'],
+) -> dict[str, list[str]]:
+    """탐색 방향에 맞는 인접 리스트를 공통으로 구성한다.
 
-    # 부모에서 자식으로 향하는 간선을 구성한다.
+    Args:
+        commits: 해시를 키로 하는 커밋 저장소.
+        direction: 부모, 자식 또는 양방향 탐색 기준.
+
+    Returns:
+        각 커밋 해시와 연결된 이웃 해시 목록.
+    """
+    adjacency: dict[str, list[str]] = {h: [] for h in commits}
+
     for commit in commits.values():
         for parent in commit.parents:
-            children[parent].append(commit.hash)
+            if direction in ('parents', 'undirected'):
+                adjacency[commit.hash].append(parent)
+            if direction in ('children', 'undirected'):
+                adjacency[parent].append(commit.hash)
 
+    return adjacency
+
+
+def visit_once(commit_hash: str, visited: set[str]) -> bool:
+    """미방문 커밋만 방문 집합에 등록하고 최초 방문 여부를 반환한다.
+
+    Args:
+        commit_hash: 방문할 커밋의 해시.
+        visited: 이미 방문한 커밋의 해시 집합.
+
+    Returns:
+        최초 방문이면 True, 이미 방문했으면 False.
+    """
+    if commit_hash in visited:
+        return False
+
+    visited.add(commit_hash)
+    return True
+
+
+def topological_sort(commits: dict[str, Commit]) -> list[str]:
+    """Kahn 알고리즘으로 부모가 자식보다 먼저 나오도록 정렬한다.
+
+    Args:
+        commits: 해시를 키로 하는 커밋 저장소.
+
+    Returns:
+        부모 우선 위상 순서의 커밋 해시 목록.
+
+    Raises:
+        ValueError: 순환으로 유효한 위상 순서를 만들 수 없는 경우.
+    """
+    children = build_adjacency(commits, 'children')
+    in_degree = {h: len(commit.parents) for h, commit in commits.items()}
+
+    # 진입 차수가 0인 커밋을 저장소 등록 순서로 큐에 추가한다.
     queue = collections.deque(h for h in commits if in_degree[h] == 0)
     result: list[str] = []
 
@@ -61,6 +116,7 @@ def topological_sort(commits: dict[str, Commit]) -> list[str]:
         current = queue.popleft()
         result.append(current)
 
+        # Kahn 알고리즘은 방문 집합 대신 진입 차수로 출력 여부를 관리한다.
         for child in children[current]:
             in_degree[child] -= 1
             if in_degree[child] == 0:
@@ -75,16 +131,19 @@ def topological_sort(commits: dict[str, Commit]) -> list[str]:
 def find_shortest_path(
     commits: dict[str, Commit], start: str, end: str
 ) -> list[str]:
-    """BFS로 무방향 최단 경로를 찾고, 없으면 빈 리스트를 반환한다."""
-    neighbors: dict[str, list[str]] = {h: [] for h in commits}
+    """BFS로 무방향 최단 경로를 찾고, 없으면 빈 리스트를 반환한다.
 
-    # 부모와 자식 양쪽으로 이동할 수 있도록 연결한다.
-    for commit in commits.values():
-        for parent in commit.parents:
-            neighbors[commit.hash].append(parent)
-            neighbors[parent].append(commit.hash)
+    Args:
+        commits: 해시를 키로 하는 커밋 저장소.
+        start: 출발 커밋 해시.
+        end: 도착 커밋 해시.
 
+    Returns:
+        출발점부터 도착점까지의 최단 경로 해시 목록.
+    """
+    neighbors = build_adjacency(commits, 'undirected')
     queue = collections.deque([start])
+    visited = {start}
     previous: dict[str, str | None] = {start: None}
 
     while queue:
@@ -101,9 +160,10 @@ def find_shortest_path(
 
             return path[::-1]
 
-        # 최단 경로가 여러 개면 사전순으로 앞선 경로를 선택한다.
+        # FIFO 큐와 해시 사전순 이웃 방문으로 동일 거리의 경로 중
+        # 가장 앞선 경로를 먼저 발견하고, 최초 이전 노드를 유지한다.
         for neighbor in insertion_sort(neighbors[current], key=lambda h: h):
-            if neighbor not in previous:
+            if visit_once(neighbor, visited):
                 previous[neighbor] = current
                 queue.append(neighbor)
 
@@ -113,19 +173,27 @@ def find_shortest_path(
 def find_ancestors(
     commits: dict[str, Commit], commit_hash: str
 ) -> list[str]:
-    """DFS로 특정 커밋의 모든 조상을 중복 없이 탐색한다."""
-    stack = commits[commit_hash].parents.copy()
+    """DFS로 특정 커밋의 모든 조상을 중복 없이 탐색한다.
+
+    Args:
+        commits: 해시를 키로 하는 커밋 저장소.
+        commit_hash: 조상을 조회할 커밋 해시.
+
+    Returns:
+        자기 자신을 제외한 DFS 방문 순서의 조상 해시 목록.
+    """
+    parents = build_adjacency(commits, 'parents')
+    stack = parents[commit_hash].copy()
     visited = {commit_hash}
     result: list[str] = []
 
     while stack:
         current = stack.pop()
-        if current in visited:
+        if not visit_once(current, visited):
             continue
 
-        visited.add(current)
         result.append(current)
-        stack.extend(commits[current].parents)
+        stack.extend(parents[current])
 
     return result
 
@@ -186,6 +254,10 @@ class MiniGit:
 
         self.commit_counter += 1
         commit_hash = f'{self.commit_counter:06d}'
+        # 정상 카운터에서는 발생하지 않지만 기존 커밋 덮어쓰기를 방지한다.
+        if commit_hash in self.commits:
+            raise ValueError(f'Duplicate commit hash: {commit_hash}')
+
         commit = Commit(
             hash=commit_hash,
             message=message,
@@ -200,7 +272,11 @@ class MiniGit:
         return commit
 
     def _index_commit(self, commit: Commit) -> None:
-        """커밋의 키워드와 작성자 역색인을 갱신한다."""
+        """커밋의 키워드와 작성자 역색인을 갱신한다.
+
+        Args:
+            commit: 인덱스에 등록할 새 커밋.
+        """
         # 같은 키워드가 반복되어도 커밋 해시는 한 번만 등록한다.
         for keyword in dict.fromkeys(commit.message.lower().split()):
             self.keyword_index.setdefault(keyword, []).append(commit.hash)
@@ -208,7 +284,17 @@ class MiniGit:
         self.author_index.setdefault(commit.author, []).append(commit.hash)
 
     def search_by_keyword(self, keyword: str) -> list[Commit]:
-        """역색인에서 키워드 또는 연속된 검색 문구를 조회한다."""
+        """역색인에서 키워드 또는 연속된 검색 문구를 조회한다.
+
+        Args:
+            keyword: 공백으로 구분된 검색 토큰 또는 단일 키워드.
+
+        Returns:
+            등록 순서로 반환하는 검색 결과 커밋 목록.
+
+        Raises:
+            ValueError: 저장소 미초기화 또는 빈 검색어인 경우.
+        """
         self._require_initialized()
         tokens = keyword.lower().split()
         if not tokens:
@@ -240,12 +326,29 @@ class MiniGit:
         return result
 
     def search_by_author(self, author: str) -> list[Commit]:
-        """작성자 역색인에서 이름이 일치하는 커밋을 반환한다."""
+        """작성자 역색인에서 이름이 일치하는 커밋을 반환한다.
+
+        Args:
+            author: 대소문자를 구분하는 작성자 이름.
+
+        Returns:
+            등록 순서로 반환하는 해당 작성자의 커밋 목록.
+        """
         self._require_initialized()
         return [self.commits[h] for h in self.author_index.get(author, [])]
 
     def get_log(self, sort_by: str | None = None) -> list[Commit]:
-        """기본 위상 정렬 또는 지정한 기준으로 커밋을 반환한다."""
+        """기본 위상 정렬 또는 지정한 기준으로 커밋을 반환한다.
+
+        Args:
+            sort_by: None, date 또는 author 중 하나.
+
+        Returns:
+            선택한 기준에 따라 정렬된 전체 커밋 목록.
+
+        Raises:
+            ValueError: 저장소 미초기화 또는 잘못된 정렬 기준인 경우.
+        """
         self._require_initialized()
         commits = [self.commits[h] for h in topological_sort(self.commits)]
 
