@@ -360,3 +360,159 @@ assert repo.create_commit('Second').hash == '000002'
 - 커밋 메타데이터만 관리하며 실제 파일 변경 추적, 네트워크 통신, 데이터 영속성은 구현하지 않았습니다.
 - INIT을 다시 실행하면 기존 커밋과 인덱스는 삭제되며, 프로세스를 종료하면 데이터가 사라집니다.
 - 보너스 과제인 Diff, Merge, 복수 정렬 알고리즘 성능 비교는 구현하지 않았습니다.
+
+## 8. 평가 문항별 시연 순서 (Q1~Q20)
+
+### 실행 준비
+
+프로젝트 폴더에서 아래 명령으로 **새 프로그램**을 시작합니다. Python 3.10 이상이 필요합니다. 이 프로젝트에서 확인한 실행 명령은 다음과 같습니다.
+
+```bash
+python3.12 main.py
+```
+
+Q1~Q6은 같은 `mini-git>` 창에서 순서대로 입력합니다. 중간에 `init`을 다시 실행하면 이력은 지워지고 번호는 계속 증가합니다. 처음부터 다시 시연하려면 `quit`으로 종료하고 프로그램을 새로 실행합니다.
+
+### Q1. 저장소 초기화와 작성자 확인
+
+```text
+init "Alice Kim"
+switch main
+log
+branch empty
+commit "Initial commit"
+log
+```
+
+- 초기 브랜치는 `main`이고 첫 로그는 `No commits`입니다.
+- 첫 커밋의 출력은 `[main 000001] Initial commit`이며 로그에 작성자 `Alice Kim`이 표시됩니다.
+- Q4에서 독립된 이력을 만들기 위해 **첫 커밋 전에** `empty`를 만듭니다. 브랜치를 생성해도 HEAD는 그대로입니다.
+
+### Q2. 브랜치 전환과 커밋 반영
+
+```text
+branch feature
+switch feature
+commit "Add login feature"
+switch main
+commit "Add payment feature"
+commit "Update login feature"
+```
+
+커밋 출력의 대괄호에서 브랜치와 번호를 확인합니다. `feature`에서 한 번, `main`에서 두 번 커밋합니다.
+
+```text
+000001
+├── 000002             (feature)
+└── 000003 ── 000004   (main, HEAD)
+```
+
+### Q3. 부모 우선 로그
+
+```text
+log
+```
+
+예상 순서는 `000001 → 000002 → 000003 → 000004`입니다. 공통 부모 000001은 두 자식보다 먼저, 000003은 000004보다 먼저 나옵니다.
+
+### Q4. 최단 경로와 연결되지 않은 커밋
+
+```text
+path 000002 000003
+path 000002 000004
+path 000001 000001
+switch empty
+commit "Independent root commit"
+path 000001 000005
+switch main
+```
+
+네 번의 경로 조회 결과를 순서대로 확인합니다.
+
+```text
+Path: 000002 -> 000001 -> 000003
+Path: 000002 -> 000001 -> 000003 -> 000004
+Path: 000001
+No path
+```
+
+첫 결과가 `000002 -> 000003`이면 `ancestors 000003`을 실행합니다. 000002가 조상으로 나오면 Q2에서 의도한 분기와 다릅니다. 000003을 만들기 직전에 `switch main`이 성공했는지 확인합니다.
+
+### Q5. 전체 조상과 루트 확인
+
+```text
+ancestors 000004
+ancestors 000002
+ancestors 000001
+```
+
+000004의 조상은 000003과 000001 순서로 나오고, 000002의 조상은 000001 하나입니다. 루트 000001에서는 `No ancestors`가 나옵니다.
+
+### Q6. 키워드 검색, 작성자 검색, 정렬
+
+```text
+search LOGIN
+search "login feature"
+search database
+search --author="Alice Kim"
+search --author=Bob
+log --sort-by=date
+log --sort-by=author
+```
+
+| 확인 대상 | 예상 결과 |
+| --- | --- |
+| 대문자 키워드와 연속 문구 | 각각 000002, 000004 두 건 |
+| database와 Bob | 각각 `No commits found` |
+| Alice Kim | Q4의 독립 커밋까지 총 5건 |
+| 날짜 정렬 | 생성 시각 오름차순 |
+| 작성자 정렬 | 모두 같은 작성자이므로 기본 로그 순서 유지 |
+
+서로 다른 작성자의 정렬 순서는 6.5절의 Python 예제로 확인합니다.
+
+### Q7~Q20. 설명할 때 함께 보여 줄 코드와 명령어
+
+아래 표의 Mini Git 명령은 Q6까지 실행한 상태에서 사용합니다. Python 예제는 별도 터미널에서 `python3.12`를 실행한 뒤 입력합니다. 설명만 필요한 문항은 해당 절이나 함수를 열어 보여 줍니다.
+
+| 문항 | 시연 명령 또는 참고 위치 | 확인할 내용 |
+| --- | --- | --- |
+| Q7. 저장소 구조 | 아래 Python 예제 | 커밋 저장소, 브랜치별 마지막 해시, HEAD, 작성자를 구분합니다. |
+| Q8. 해시 조회와 충돌 | 아래 예제와 6.6절 | 해시로 커밋을 조회하고 중복 시 기존 커밋을 보존합니다. |
+| Q9. 역색인 갱신 | 아래 Python 예제 | 커밋 직후 두 색인이 갱신되고 같은 단어는 한 번만 등록됩니다. |
+| Q10. 탐색 공통화 | 4.4절의 탐색 공통화, `build_adjacency`, `visit_once` | 세 탐색의 인접 리스트 방향과 BFS·DFS의 중복 방문 방지를 설명합니다. |
+| Q11. 문서화 | 아래 Python 예제의 `help` | 함수 목적, 인자, 반환값, 예외를 확인합니다. |
+| Q12. DAG와 사이클 | 4.1절, `topological_sort` | 사이클이 있으면 모든 커밋을 출력할 수 없어 `Invalid commit graph`가 발생합니다. |
+| Q13. 위상 정렬 | `log` | 독립 루트 000005도 포함됩니다. 모든 부모가 자식보다 먼저 나오는지 봅니다. |
+| Q14. 무방향 BFS | `path 000004 000002` | 000004 → 000003 → 000001 → 000002로 부모와 자식 방향을 모두 이동합니다. |
+| Q15. 삽입 정렬 | 6.5절의 작성자 정렬 | Alice의 두 커밋이 000002, 000003 순서를 유지합니다. 평균·최악 시간은 O(n²)입니다. |
+| Q16. 역색인 조회 | `search login`과 4.5절 | 키워드로 찾은 해시 목록에서 두 커밋만 조회합니다. |
+| Q17. 규모가 10배일 때 | 5.2절 | 삽입 정렬과 인접 리스트 재구성의 비용 및 개선 방법을 설명합니다. |
+| Q18. 부모 방향만 허용할 때 | `path 000001 000004` | 현재는 000003을 거쳐 도달합니다. BFS에서 부모 목록만 사용하면 자식으로 갈 수 없어 경로가 사라집니다. |
+| Q19. 작성자 정렬과 부모 우선 조건 | 6.5절의 `repo` 생성 후 아래 비교 실행 | 현재 정렬과 진입 차수가 0인 후보 중 작성자순으로 선택하는 방법을 비교합니다. |
+| Q20. 카운터와 난수 해시 | 6.6절과 4.1절 | 재초기화 후에도 카운터는 증가합니다. 난수 방식에서는 실제 발급된 해시를 읽어 경로 테스트에 사용합니다. |
+
+#### Q7~Q9, Q11. Python에서 내부 상태 확인
+
+```python
+from main import MiniGit, topological_sort
+demo = MiniGit()
+demo.initialize("Alice")
+print(demo.keyword_index, demo.author_index)  # {} {}
+first = demo.create_commit("Login login")
+print(demo.branches, demo.head, demo.author)  # {'main': '000001'} main Alice
+print(demo.commits[first.hash].message)      # Login login
+print(demo.keyword_index)                    # {'login': ['000001']}
+print(demo.author_index)                     # {'Alice': ['000001']}
+help(topological_sort)
+```
+
+#### Q19. Python에서 기본 로그와 작성자순 로그 비교
+
+6.5절의 Zoe와 Alice 예제를 실행한 직후 같은 Python 창에서 입력합니다.
+
+```python
+print([c.hash for c in repo.get_log()])          # ['000001', '000002', '000003']
+print([c.hash for c in repo.get_log('author')])  # ['000002', '000003', '000001']
+```
+
+현재 작성자순 로그에서는 Alice의 커밋이 부모인 Zoe의 커밋보다 먼저 나옵니다. 부모 우선 조건을 추가하면 이 예제에서는 000001부터 출력해야 합니다.
